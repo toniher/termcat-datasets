@@ -1,0 +1,28 @@
+[project]
+name = "termcat-datasets"
+version = "0.1.0"
+description = "Download, update and normalise TERMCAT open terminology into Hugging Face-ready datasets"
+readme = "README.md"
+authors = [
+    { name = "Toni Hermoso Pulido", email = "toni.hermoso@crg.eu" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    "huggingface-hub>=2.8.0",
+    "lxml>=6.2.1",
+    "pyarrow>=26.0.1",
+    "typer>=0.29.4",
+]
+
+[project.scripts]
+termcat = "termcat_datasets.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.9,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
