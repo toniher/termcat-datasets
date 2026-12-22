@@ -1,6 +1,8 @@
+import pytest
 from fastapi.testclient import TestClient
 
-from termcat_datasets.matcher import build_index, expand_form, pluralize
+from termcat_datasets.inflect import pluralize, pluralize_form
+from termcat_datasets.matcher import build_index, expand_form
 from termcat_datasets.serve import create_app
 
 
@@ -55,6 +57,54 @@ def test_pluralize():
     assert pluralize(["esmena", "de", "llei"], "ca") == ["esmenes", "de", "llei"]
     assert pluralize(["rate", "of", "change"], "en") == ["rates", "of", "change"]
     assert pluralize(["enmienda"], "es") == ["enmiendas"]
+
+
+@pytest.mark.parametrize("form, feminine", [
+    ("absolut -a", "absoluta"), ("analògic -a", "analògica"), ("abocat -ada", "abocada"), ("adaptat -ada", "adaptada"),
+    ("agrari -ària", "agrària"), ("casolà -ana", "casolana"), ("nerviós -osa", "nerviosa"), ("boví -ina", "bovina"),
+    ("citogen -ògena", "citògena"), ("epigin -ígina", "epígina"), ("eixarreït -ida", "eixarreïda"),
+    ("jutge -essa", "jutgessa"), ("catador -a", "catadora"), ("prematuro -a", "prematura"), ("agrario -ria", "agraria"),
+    ("manipulador -a d'aliments", "manipuladora d'aliments"),
+])
+def test_feminine(form, feminine):
+    assert expand_form(form) == [form.replace(" -" + form.split(" -")[1].split(" ")[0], ""), feminine]
+
+
+def test_feminine_without_match_keeps_masculine():
+    assert expand_form("paràleg -òloga") == ["paràleg"]
+
+
+@pytest.mark.parametrize("lang, pairs", [
+    ("ca", """país:països veí:veïns avís:avisos compromís:compromisos pastís:pastissos passadís:passadissos
+        paradís:paradisos anglès:anglesos interès:interessos procés:processos nerviós:nerviosos esbós:esbossos
+        anticòs:anticossos repòs:reposos autobús:autobusos talús:talussos matalàs:matalassos envàs:envasos
+        gas:gasos cos:cossos ús:usos recurs:recursos univers:universos intens:intensos peix:peixos índex:índexs
+        cafè:cafès comitè:comitès setè:setens paté:patés menú:menús comú:comuns esquí:esquís maniquí:maniquins
+        pla:plans vi:vins català:catalans examen:exàmens origen:orígens patogen:patògens liquen:líquens
+        androgin:andrògins tren:trens braç:braços aigua:aigües País:Països"""),
+    ("es", """país:países común:comunes acción:acciones autobús:autobuses examen:exámenes orden:órdenes
+        régimen:regímenes tren:trenes fax:faxes gas:gases test:tests menú:menús luz:luces"""),
+    ("en", "human:humans woman:women child:children tooth:teeth analysis:analyses body:bodies"),
+])
+def test_plural_rules(lang, pairs):
+    pairs = [p.split(":") for p in pairs.split()]
+    assert [pluralize([w], lang) for w, _ in pairs] == [[p] for _, p in pairs]
+
+
+def test_invariable_words_are_not_pluralized():
+    for w in ("sistemes", "instruments", "virus", "temps", "ADN", "portaesquís", "submenús"):
+        assert pluralize([w], "ca") is None
+    assert pluralize(["crisis"], "es") is None and pluralize(["tórax"], "es") is None
+
+
+def test_pluralize_form_stops_at_elided_preposition():
+    assert pluralize_form("posició d'equilibri", "ca") == "posicions d'equilibri"
+
+
+def test_plural_suggestion_is_spelled_correctly():
+    ix = build_index([concept("dret:2", "Dret", [
+        t("ca", "país", "principal", "terme pral."), t("es", "nación"), t("en", "country")])])
+    assert kinds(ix.check("b", "Les naciones.", ["Dret"])) == [("foreign", "naciones", ["països"])]
 
 
 def test_nonpreferred_with_plural_and_case():

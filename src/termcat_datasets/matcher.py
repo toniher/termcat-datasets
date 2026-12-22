@@ -19,6 +19,8 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .inflect import TOKEN, feminine, pluralize, pluralize_form
+
 LANGS = ("ca", "en", "es")
 FOREIGN_LANGS = ("en", "es")
 KINDS = ("nonpreferred", "foreign", "info")
@@ -29,11 +31,10 @@ MAX_TOKENS = 8
 NONPREFERRED = {"sin. compl.", "alt. sin.", "var. ling.", "den. desest.", "den. com."}
 FOREIGN_MIN_CHARS = 5  # single-token foreign terms shorter than this are skipped
 
-TOKEN = re.compile(r"[^\W_]+(?:[-·][^\W_]+)*")
 # Only whitespace or an apostrophe may sit between the tokens of one term.
 JOINABLE = re.compile(r"\s+|\s*['’]\s*")
 BRACKETS = re.compile(r"\s*\[[^\]]*\]|\s+\([^)]*\)")
-GENDER = re.compile(r"^(.*\S)\s+[-‑](\w+)$")
+GENDER = re.compile(r"\s+[-‑]([^\W\d_]+)\d*(?=\s|$)")  # feminine ending, also inside a term: manipulador -a d'aliments
 UNUSABLE = re.compile(r"[?!¡¿<>=/,;:–\"®&+()]")
 
 STATUS_PRINCIPAL, STATUS_NONPREFERRED, STATUS_OTHER = 0, 1, 2
@@ -51,84 +52,14 @@ def tokens(text: str) -> list[tuple[int, int, str]]:
 def expand_form(form: str) -> list[str]:
     """Usable surface strings for a TERMCAT form: brackets dropped, ``absolut -a`` expanded."""
     form = BRACKETS.sub("", unicodedata.normalize("NFC", form)).strip()
-    if m := GENDER.match(form):
-        base, suffix = m.groups()
-        cut = base.rfind(suffix[0])
-        last_space = base.rfind(" ")
-        fem = base[:cut] + suffix if cut > last_space else base + suffix
-        return [base, fem]
     if not form or UNUSABLE.search(form):
         return []
-    return [form]
-
-
-# --- plurals -----------------------------------------------------------------
-
-PREPOSITIONS = {
-    "ca": {"de", "del", "dels", "d", "per", "amb", "a", "al", "als", "en", "sense", "sobre", "contra"},
-    "es": {"de", "del", "para", "con", "a", "al", "en", "sin", "sobre", "contra", "por"},
-    "en": {"of", "for", "in", "on", "with", "to", "from", "by", "against"},
-}
-ARTICLES = {"el", "la", "els", "les", "l", "lo", "los", "las", "the", "un", "una", "a", "an"}
-STRESSED = str.maketrans("àéèíóòú", "aeeioou")
-
-
-def _plural_ca(w: str) -> str | None:
-    for end, rep in (("ca", "ques"), ("ga", "gues"), ("ça", "ces"), ("ja", "ges"), ("gua", "gües"), ("qua", "qües")):
-        if w.endswith(end):
-            return w[: -len(end)] + rep
-    if w.endswith("a"):
-        return w[:-1] + "es"
-    if w[-1] in "àéèíóòú":
-        return w.translate(STRESSED) + "ns"
-    if w.endswith(("ès", "és", "ós", "às", "ís", "ús")):
-        return w[:-2] + w[-2].translate(STRESSED) + "ssos"
-    if w.endswith(("s", "ç", "x", "z")):
-        return w[:-1] + {"ç": "ços"}.get(w[-1], w[-1] + "os")
-    if w.endswith(("sc", "st", "xt")):
-        return w + "s"
-    return w + "s"
-
-
-def _plural_es(w: str) -> str | None:
-    if w.endswith("z"):
-        return w[:-1] + "ces"
-    for acc, plain in (("ión", "iones"), ("ón", "ones"), ("án", "anes"), ("én", "enes"), ("és", "eses"), ("ín", "ines")):
-        if w.endswith(acc):
-            return w[: -len(acc)] + plain
-    if w[-1] in "aeiouáéó":
-        return w + "s"
-    if w[-1] in "íú":
-        return w + "es"
-    if w.endswith("s"):
-        return None
-    return w + "es"
-
-
-def _plural_en(w: str) -> str | None:
-    if len(w) > 1 and w.endswith("y") and w[-2] not in "aeiou":
-        return w[:-1] + "ies"
-    if w.endswith("is"):
-        return w[:-2] + "es"
-    if w.endswith(("s", "x", "z", "ch", "sh")):
-        return w + "es"
-    return w + "s"
-
-
-PLURAL = {"ca": _plural_ca, "es": _plural_es, "en": _plural_en}
-
-
-def pluralize(words: list[str], lang: str) -> list[str] | None:
-    """Plural of a term's tokens: the head (English) or noun and adjectives (ca/es) before a preposition."""
-    cut = next((i for i, w in enumerate(words) if i and w.lower() in PREPOSITIONS[lang]), len(words))
-    targets = [cut - 1] if lang == "en" else range(cut)
-    out = list(words)
-    for i in targets:
-        w = words[i]
-        if len(w) < 3 or w.lower() in ARTICLES or not w[-1].isalpha():
-            continue
-        out[i] = PLURAL[lang](w) or w
-    return out if out != words else None
+    masc, fem, pos = "", "", 0
+    for m in GENDER.finditer(form):
+        chunk = form[pos:m.start()]
+        masc, fem, pos = masc + chunk, fem + (feminine(chunk, m[1]) or chunk), m.end()
+    masc, fem = masc + form[pos:], fem + form[pos:]
+    return [masc, fem] if fem != masc else [masc]
 
 
 def match_case(replacement: str, original: str) -> str:
@@ -252,7 +183,7 @@ class Index:
             for forms in self.concepts[e.concept].preferred:
                 form = forms[min(e.form_index, len(forms) - 1)] if e.lang == "ca" else forms[0]
                 if e.plural:
-                    form = " ".join(pluralize(form.split(" "), "ca") or [form])
+                    form = pluralize_form(form, "ca")
                 form = match_case(form, original)
                 if norm(form) != norm(original) and form not in out:
                     out.append(form)
