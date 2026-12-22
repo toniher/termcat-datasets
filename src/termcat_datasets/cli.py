@@ -1,4 +1,4 @@
-"""`termcat` command line: catalog | sync | build | push | update."""
+"""`termcat` command line: catalog | sync | build | push | update | serve."""
 
 import json
 import os
@@ -144,6 +144,31 @@ def update(data_dir: DataDir = Path("data"),
     if report["failed"]:
         typer.echo(f"failed downloads: {', '.join(report['failed'])}", err=True)
         raise typer.Exit(2)
+
+
+@app.command()
+def serve(data_dir: DataDir = Path("data"), repo_id: RepoId = None,
+          host: Annotated[str, typer.Option(help="Interface to listen on.")] = "127.0.0.1",
+          port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000):
+    """Serve the terminology check API (/health, /fields, /check) from data/out/concepts.parquet.
+
+    When that file is missing and --repo-id/HF_REPO_ID is set, concepts.parquet is downloaded from the Hub.
+    """
+    path = _paths(data_dir)["out"] / "concepts.parquet"
+    if not path.exists():
+        if not repo_id:
+            raise typer.BadParameter(f"{path} not found: run `termcat update` or set --repo-id/HF_REPO_ID")
+        from huggingface_hub import hf_hub_download
+        path = Path(hf_hub_download(repo_id, "concepts.parquet", repo_type="dataset",
+                                    token=os.environ.get("HF_TOKEN")))
+    import uvicorn
+
+    from .matcher import load_index
+    from .serve import create_app
+    typer.echo(f"loading {path} ...")
+    index = load_index(path)
+    typer.echo(f"{len(index.concepts)} concepts, {len(index.keys)} keys")
+    uvicorn.run(create_app(index), host=host, port=port)
 
 
 def main():
