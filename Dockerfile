@@ -1,7 +1,7 @@
 # TERMCAT terminology check API (`termcat serve`).
 # Mount a data directory holding out/concepts.parquet (built by `termcat update`) at /data,
 # or set HF_REPO_ID to download concepts.parquet from the Hugging Face dataset at start-up.
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim
 
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_DEV=1 TERMCAT_DATA_DIR=/data
