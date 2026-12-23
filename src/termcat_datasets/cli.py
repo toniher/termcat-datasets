@@ -1,4 +1,4 @@
-"""`termcat` command line: catalog | sync | build | push | update | serve."""
+"""`termcat` command line: catalog | sync | build | push | update | serve | discrepancies."""
 
 import json
 import os
@@ -169,6 +169,27 @@ def serve(data_dir: DataDir = Path("data"), repo_id: RepoId = None,
     index = load_index(path)
     typer.echo(f"{len(index.concepts)} concepts, {len(index.keys)} keys")
     uvicorn.run(create_app(index), host=host, port=port)
+
+
+@app.command()
+def discrepancies(corpus: Annotated[Path, typer.Option(envvar="RECERCATALA_DIR", help="Recerca en català pipeline directory (holds data/release).")],
+                  data_dir: DataDir = Path("data"),
+                  only: Annotated[Optional[list[str]], typer.Option("--only", help="Zenodo record id (repeatable).")] = None,
+                  out_dir: Annotated[Optional[Path], typer.Option(help="Default: data/reports/recercatala.")] = None):
+    """Report terminology discrepancies of Catalan translations against TERMCAT (HTML and TSV)."""
+    from .discrepancy import PAIRS_FILE, find_discrepancies
+    from .matcher import load_index
+    from .report import write_reports
+    path = _paths(data_dir)["out"] / "concepts.parquet"
+    if not path.exists():
+        raise typer.BadParameter(f"{path} not found: run `termcat update` or set --data-dir")
+    if not (corpus / PAIRS_FILE).exists():
+        raise typer.BadParameter(f"{corpus / PAIRS_FILE} not found")
+    out = out_dir or _paths(data_dir)["reports"] / "recercatala"
+    findings = find_discrepancies(load_index(path), corpus, only=only)
+    write_reports(findings, out)
+    high = sum(f.confidence == "high" for f in findings)
+    typer.echo(f"{len(findings)} candidates ({high} high confidence) -> {out / 'discrepancies.html'}")
 
 
 def main():

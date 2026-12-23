@@ -1,0 +1,4 @@
+# zenodo_recid	fields (";"-separated TERMCAT subject fields). "*" is the default for unlisted records.
+*	Ciències de la salut
+19128206	Llengua. Literatura;Geografia
+12722864	Ciències de la salut;Zoologia;Botànica

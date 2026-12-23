@@ -24,6 +24,9 @@ termcat = "termcat_datasets.cli:main"
 requires = ["uv_build>=0.13.9,<0.14.0"]
 build-backend = "uv_build"
 
+[tool.pytest.ini_options]
+markers = ["corpus: needs RECERCATALA_DIR and TERMCAT_DATA_DIR; loads the full TERMCAT index"]
+
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",

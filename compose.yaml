@@ -1,0 +1,23 @@
+# Terminology check API: docker compose up -d --build
+# Uses $TERMCAT_DATA_DIR/out/concepts.parquet (default ./data); if missing, set HF_REPO_ID to download it from the Hub.
+services:
+  serve:
+    build: .
+    image: termcat-serve
+    ports:
+      - "${TERMCAT_PORT:-8000}:8000"
+    environment:  # passed through from the shell or .env only when set
+      - HF_REPO_ID
+      - HF_TOKEN
+    volumes:
+      - ${TERMCAT_DATA_DIR:-./data}:/data:ro
+      - hf-cache:/root/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s  # loading the index takes ~25 s, plus the download if any
+    restart: unless-stopped
+
+volumes:
+  hf-cache:

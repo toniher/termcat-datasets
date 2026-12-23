@@ -148,7 +148,19 @@ they are excluded from `pairs` and TBX.
 
 ```sh
 uv run pytest
+RECERCATALA_DIR=... TERMCAT_DATA_DIR=... uv run pytest -m corpus   # full-corpus checks
 ```
+
+## Terminology discrepancies in Catalan translations
+Checks the [Recerca en català](https://zenodo.org/communities/recercatala) corpus (built by its own pipeline) against
+TERMCAT, and writes `discrepancies.html` (highlighted) and `discrepancies.tsv` to `data/reports/recercatala/`:
+
+```sh
+uv run termcat discrepancies --corpus /path/to/zenodo-dataset-recercatala   # or set RECERCATALA_DIR; --only RECID
+```
+It reports non-preferred and foreign terms in the Catalan text, and English TERMCAT terms whose Catalan equivalent is
+missing from the aligned translation. These are **candidates for review**, not errors. Subject fields per record are in
+`src/termcat_datasets/recercatala_fields.tsv`. The reports quote texts under mixed licences: do not publish them.
 
 ## Terminology check API
 `termcat serve` loads `data/out/concepts.parquet` (Catalan, English and Spanish terms) and serves an HTTP API that
@@ -174,4 +186,6 @@ Terms of the selected `fields` are matched; for `nonpreferred` and `foreign` als
 Matching is case-insensitive longest match over the TERMCAT forms (gender forms expanded) plus rule-based plurals.
 Other languages than Catalan get no matches.
 
-Docker: `docker build -t termcat-serve .` then `docker run -p 8000:8000 -v $PWD/data:/data:ro termcat-serve`.
+Docker: `docker compose up -d --build` serves `./data` on port 8000. Set `TERMCAT_DATA_DIR`, `TERMCAT_PORT`, `HF_REPO_ID` or
+`HF_TOKEN` in the shell or in `.env` to change the data directory or port, or to download the data from the Hub.
+Without compose: `docker build -t termcat-serve .` then `docker run -p 8000:8000 -v $PWD/data:/data:ro termcat-serve`.
