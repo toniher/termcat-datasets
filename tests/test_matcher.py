@@ -154,6 +154,50 @@ def test_desestimated_suggests_preferred():
     assert kinds(ix.check("b", "Cal parsejar el fitxer.", SALUT)) == [("nonpreferred", "parsejar", ["analitzar"])]
 
 
+WORDS = {"sense", "dubte", "molts", "i", "a", "més", "data", "oral", "software", "primer"}
+
+
+def is_catalan(word):
+    return word.lower() in WORDS
+
+
+AMBIGUOUS = ROWS + [
+    concept("multi:3", "Repertoris multidisciplinaris", [t("ca", "sentit", "principal", "terme pral."), t("en", "sense")]),
+    concept("salut:5", "Ciències de la salut", [t("ca", "muda", "principal", "terme pral."), t("en", "moult")]),
+    concept("salut:6", "Ciències de la salut", [
+        t("ca", "inseminació artificial", "principal", "terme pral."), t("es", "i a")]),
+    concept("multi:4", "Repertoris multidisciplinaris", [
+        t("ca", "governança de dades", "principal", "terme pral."), t("en", "data governance")]),
+    concept("salut:7", "Ciències de la salut", [
+        t("ca", "anou", "principal", "terme pral."), t("ca", "nou", "remissio", "sin. compl.")]),
+    concept("dret:3", "Dret", [t("ca", "nou", "principal", "terme pral.")]),
+    concept("multi:5", "Repertoris multidisciplinaris", [
+        t("ca", "valor nominal", "principal", "terme pral."), t("ca", "nominal", "remissio", "sin. compl."),
+        t("ca", "valor de cara", "remissio", "sin. compl.")]),
+]
+
+
+def test_catalan_words_are_not_foreign():
+    text = "Sense dubte, molts i a més. Sense data governance ni machine learning ni enmienda oral."
+    flagged = lambda ix: [m.original for m in ix.check("b", text, SALUT, ["foreign"])]
+    real = ["data governance", "machine learning", "enmienda oral"]
+    assert flagged(build_index(AMBIGUOUS, is_catalan)) == real
+    assert flagged(build_index(AMBIGUOUS))[:1] == ["Sense"]  # without a dictionary, no filter
+
+
+def test_loanwords_are_flagged_although_in_the_dictionary():
+    ix = build_index(AMBIGUOUS, is_catalan)
+    assert kinds(ix.check("b", "El software.", SALUT)) == [("foreign", "software", ["programari"])]
+
+
+def test_single_word_synonyms_must_be_unambiguous():
+    ix = build_index(AMBIGUOUS)
+    # "nou" is preferred in Dret; "nominal" is only a multidisciplinary synonym
+    assert ix.check("b", "Els nous tractaments, nominal.", SALUT, ["nonpreferred"]) == []
+    assert kinds(ix.check("b", "Cal parsejar el valor de cara.", SALUT, ["nonpreferred"])) == [
+        ("nonpreferred", "parsejar", ["analitzar"]), ("nonpreferred", "valor de cara", ["valor nominal"])]
+
+
 def test_api():
     client = TestClient(create_app(build_index(ROWS)))
     assert {"field": "Dret", "concepts": 1} in client.get("/fields").json()

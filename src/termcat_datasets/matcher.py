@@ -6,6 +6,9 @@ Kinds of match (Catalan text only):
 - ``foreign``: an English or Spanish term; replacements are the concept's principal Catalan terms.
 - ``info``: a principal Catalan term of a selected field; no replacement, only its definition/source.
 
+To avoid false alarms, a foreign term made only of Catalan words is ignored (``LOANWORDS`` excepted), and
+single-word synonyms are only reported when they are unambiguous: see ``Index._classify``.
+
 Matching is case-insensitive longest match over tokens, using the TERMCAT forms (gender forms)
 plus rule-based plurals. Offsets are UTF-16 code units, like JavaScript strings.
 """
@@ -16,6 +19,7 @@ import re
 import sys
 import unicodedata
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -38,6 +42,9 @@ GENDER = re.compile(r"\s+[-‑]([^\W\d_]+)\d*(?=\s|$)")  # feminine ending, also
 UNUSABLE = re.compile(r"[?!¡¿<>=/,;:–\"®&+()]")
 
 STATUS_PRINCIPAL, STATUS_NONPREFERRED, STATUS_OTHER = 0, 1, 2
+REJECTED = "den. desest."  # explicitly rejected by TERMCAT
+LOANWORDS = frozenset(w for w in Path(__file__).with_name("loanwords.txt").read_text(encoding="utf-8").splitlines()
+                      if w and not w.startswith("#"))
 
 
 def norm(token: str) -> str:
@@ -125,6 +132,7 @@ class Index:
     ca_forms: set[str] = field(default_factory=set)
     field_counts: Counter = field(default_factory=Counter)
     max_tokens: int = 1
+    is_catalan: Callable[[str], bool] | None = None  # dictionary lookup; None disables that filter
 
     def add_concept(self, row: dict) -> None:
         terms = [t for t in row["terms"] if t["lang"] in LANGS]
@@ -189,6 +197,14 @@ class Index:
                     out.append(form)
         return out[:MAX_REPLACEMENTS]
 
+    def _all_catalan(self, original: str) -> bool:
+        words = [m.group() for m in TOKEN.finditer(original)]
+        return self.is_catalan is not None and all(norm(w) not in LOANWORDS and self.is_catalan(w) for w in words)
+
+    def _trusted(self, entry: Entry, ntokens: int) -> bool:
+        """Single-word synonyms from the multidisciplinary set are too ambiguous, unless explicitly rejected."""
+        return ntokens > 1 or entry.jerarquia == REJECTED or self.concepts[entry.concept].field != MULTI
+
     def _classify(self, key: str, entries: list[Entry], fields: set[str], kinds: set[str], original: str,
                   ntokens: int):
         """``(kind, entries in priority order)`` for a candidate span, or None."""
@@ -200,8 +216,10 @@ class Index:
                 scoped = [e for e in ca if e.status == STATUS_PRINCIPAL and self._scope(e, "info", fields) is not None]
                 scoped = [e for e in scoped if ntokens > 1 or self.concepts[e.concept].definition]
                 return ("info", scoped) if scoped else None
+            if ntokens == 1 and any(e.status == STATUS_PRINCIPAL for e in ca):
+                return None  # also a preferred term in another field: "nous" (new) is not the plural of "nou" (walnut)
             if "nonpreferred" in kinds:
-                scoped = sorted((e for e in ca if e.status == STATUS_NONPREFERRED
+                scoped = sorted((e for e in ca if e.status == STATUS_NONPREFERRED and self._trusted(e, ntokens)
                                  and self._scope(e, "nonpreferred", fields) is not None),
                                 key=lambda e: self._scope(e, "nonpreferred", fields))
                 if scoped and self._replacements(scoped, original):
@@ -214,7 +232,7 @@ class Index:
         scoped = sorted((e for e in entries if e.lang in FOREIGN_LANGS
                          and self._scope(e, "foreign", fields) is not None),
                         key=lambda e: self._scope(e, "foreign", fields))
-        if scoped and self._replacements(scoped, original):
+        if scoped and self._replacements(scoped, original) and not self._all_catalan(original):
             return "foreign", scoped
         return None
 
@@ -268,8 +286,8 @@ def _utf16_offsets(text: str) -> list[int]:
     return out
 
 
-def build_index(rows) -> Index:
-    index = Index()
+def build_index(rows, is_catalan: Callable[[str], bool] | None = None) -> Index:
+    index = Index(is_catalan=is_catalan)
     for row in rows:
         index.add_concept(row)
     return index
@@ -278,11 +296,11 @@ def build_index(rows) -> Index:
 COLUMNS = ["concept_id", "dataset_name", "field", "terms", "definitions", "source_url", "license"]
 
 
-def load_index(path: Path) -> Index:
+def load_index(path: Path, is_catalan: Callable[[str], bool] | None = None) -> Index:
     import pyarrow.parquet as pq
 
     table = pq.read_table(path, columns=COLUMNS)
-    index = Index()
+    index = Index(is_catalan=is_catalan)
     for batch in table.to_batches(max_chunksize=20000):
         for row in batch.to_pylist():
             index.add_concept(row)

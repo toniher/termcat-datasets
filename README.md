@@ -183,6 +183,16 @@ Each match has `block_id`, `start`/`end` (UTF-16 offsets within the block), `ori
 - `info`: a principal Catalan term of a selected field, with several words or a definition; no replacements.
 
 Terms of the selected `fields` are matched; for `nonpreferred` and `foreign` also the *Repertoris multidisciplinaris*.
+To limit false alarms:
+- a foreign term is ignored when all its words are Catalan ("sense", "molts"), according to Softcatalà's
+  [Hunspell dictionary](https://github.com/Softcatala/catalan-dict-tools) (LGPL 2.1 / GPL 2). Loanwords to flag anyway
+  (*software*) are listed in `src/termcat_datasets/loanwords.txt`;
+- a single-word synonym is ignored when it is also a preferred term in any field ("nous"), or when it only comes from the
+  multidisciplinary set, unless TERMCAT rejects it (`den. desest.`).
+
+`termcat update` downloads the dictionary (~780 KB, pinned version) to `data/dict/`. If it is not there, `serve` and
+`discrepancies` download it to `~/.cache/termcat-datasets/`, and stop with an error if they cannot.
+
 Matching is case-insensitive longest match over the TERMCAT forms (gender forms expanded) plus rule-based plurals.
 Other languages than Catalan get no matches.
 

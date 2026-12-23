@@ -8,6 +8,7 @@ import pytest
 
 from termcat_datasets.discrepancy import (FIELDS_FILE, PAIRS_FILE, Detector, find_discrepancies, load_fields,
                                           read_jsonl)
+from termcat_datasets.dictionary import cache_dir, ensure_dictionary, load_dictionary
 from termcat_datasets.matcher import build_index, load_index
 from termcat_datasets.report import render_html, write_reports
 
@@ -114,9 +115,10 @@ def test_full_corpus():
     parquet = Path(data or "") / "out" / "concepts.parquet"
     if not corpus or not data or not (Path(corpus) / PAIRS_FILE).exists() or not parquet.exists():
         pytest.skip("set RECERCATALA_DIR and TERMCAT_DATA_DIR to existing data")
-    results = find_discrepancies(load_index(parquet), Path(corpus))
+    results = find_discrepancies(load_index(parquet, load_dictionary(ensure_dictionary(cache_dir()))), Path(corpus))
     assert results
     for f in results:
         assert f.original and f.suggestions
         assert f.original.casefold() not in {s.casefold() for s in f.suggestions} or f.kind == "foreign"
     assert EXPECTED <= found(results)
+    assert not {"sense", "molts", "i a", "nous"} & {f.original.casefold() for f in results if f.lang == "ca"}

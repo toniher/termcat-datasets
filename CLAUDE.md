@@ -63,6 +63,10 @@ commit data": attributed CC BY excerpts only. Full-corpus test: `uv run pytest -
   term with nothing to suggest still consumes its tokens, so shorter terms inside it are not flagged.
 - Scope is the requested fields, plus *Repertoris multidisciplinaris* as a lower-priority fallback for `nonpreferred` and
   `foreign`.
+- False-alarm rules are in `Index._classify`: foreign terms made only of Catalan words are dropped (`Index.is_catalan`,
+  from `dictionary.py`; exceptions in `loanwords.txt`), and single-word synonyms must be unambiguous. Without
+  `is_catalan` (as in most tests) the first rule is off; the CLI always loads it through `cli._load_index`.
+- The dictionary is LGPL/GPL and pinned by version and SHA-256. Do not commit it or add it to `hf.PUBLISHED`.
 - Match offsets are UTF-16 code units (for JavaScript clients), not Python string indices.
 - `inflect.py` is rules plus exception lists tuned to the TERMCAT vocabulary. Catalan plurals are shown to users as
   replacements, so they must be spelled correctly; Spanish and English ones are only used for matching. Add cases to

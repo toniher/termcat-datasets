@@ -21,8 +21,25 @@ RepoId = Annotated[Optional[str], typer.Option("--repo-id", envvar="HF_REPO_ID",
 
 
 def _paths(d: Path) -> dict:
-    return {"catalog": d / "catalog.json", "manifest": d / "manifest.json", "raw": d / "raw",
+    return {"dict": d / "dict", "catalog": d / "catalog.json", "manifest": d / "manifest.json", "raw": d / "raw",
             "out": d / "out", "reports": d / "reports", "changes": d / "CHANGES.md"}
+
+
+def _load_index(d: Path, path: Path):
+    """The matcher index with the Catalan dictionary from data/dict, or downloaded to the user cache."""
+    import httpx
+
+    from .dictionary import cache_dir, ensure_dictionary, has_dictionary, load_dictionary
+    from .matcher import load_index
+    where = _paths(d)["dict"]
+    if not has_dictionary(where):
+        where = cache_dir()
+        try:
+            ensure_dictionary(where)
+        except (httpx.HTTPError, OSError, ValueError) as e:
+            typer.echo(f"Catalan dictionary not in {_paths(d)['dict']} and its download failed: {e}", err=True)
+            raise typer.Exit(1)
+    return load_index(path, load_dictionary(where))
 
 
 def _refresh_catalog(d: Path) -> list[cat.Repertoire]:
@@ -141,6 +158,14 @@ def update(data_dir: DataDir = Path("data"),
         _log_changes(p, report, old, new)
         if push_:
             push(data_dir=data_dir, repo_id=repo_id, private=False)
+    import httpx
+
+    from .dictionary import ensure_dictionary
+    try:
+        ensure_dictionary(p["dict"])
+    except (httpx.HTTPError, OSError, ValueError) as e:
+        typer.echo(f"  ! Catalan dictionary: {e}", err=True)
+        report["failed"].append("dictionary")
     if report["failed"]:
         typer.echo(f"failed downloads: {', '.join(report['failed'])}", err=True)
         raise typer.Exit(2)
@@ -163,10 +188,9 @@ def serve(data_dir: DataDir = Path("data"), repo_id: RepoId = None,
                                     token=os.environ.get("HF_TOKEN")))
     import uvicorn
 
-    from .matcher import load_index
     from .serve import create_app
     typer.echo(f"loading {path} ...")
-    index = load_index(path)
+    index = _load_index(data_dir, path)
     typer.echo(f"{len(index.concepts)} concepts, {len(index.keys)} keys")
     uvicorn.run(create_app(index), host=host, port=port)
 
@@ -178,7 +202,6 @@ def discrepancies(corpus: Annotated[Path, typer.Option(envvar="RECERCATALA_DIR",
                   out_dir: Annotated[Optional[Path], typer.Option(help="Default: data/reports/recercatala.")] = None):
     """Report terminology discrepancies of Catalan translations against TERMCAT (HTML and TSV)."""
     from .discrepancy import PAIRS_FILE, find_discrepancies
-    from .matcher import load_index
     from .report import write_reports
     path = _paths(data_dir)["out"] / "concepts.parquet"
     if not path.exists():
@@ -186,7 +209,7 @@ def discrepancies(corpus: Annotated[Path, typer.Option(envvar="RECERCATALA_DIR",
     if not (corpus / PAIRS_FILE).exists():
         raise typer.BadParameter(f"{corpus / PAIRS_FILE} not found")
     out = out_dir or _paths(data_dir)["reports"] / "recercatala"
-    findings = find_discrepancies(load_index(path), corpus, only=only)
+    findings = find_discrepancies(_load_index(data_dir, path), corpus, only=only)
     write_reports(findings, out)
     high = sum(f.confidence == "high" for f in findings)
     typer.echo(f"{len(findings)} candidates ({high} high confidence) -> {out / 'discrepancies.html'}")

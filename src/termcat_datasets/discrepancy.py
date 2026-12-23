@@ -13,7 +13,7 @@ import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .matcher import FOREIGN_MIN_CHARS, JOINABLE, MULTI, STATUS_PRINCIPAL, Index, tokens
+from .matcher import FOREIGN_MIN_CHARS, JOINABLE, MULTI, Index, tokens
 
 FIELDS_FILE = Path(__file__).with_name("recercatala_fields.tsv")
 PAIRS_FILE = "data/release/recercatala_en_ca.json"
@@ -85,17 +85,20 @@ def _index_from_utf16(text: str) -> dict[int, int]:
     return out
 
 
+def _doubtful(f: Finding) -> bool:
+    """A foreign term that is not in the English sentence was probably not left untranslated."""
+    words, other = (" ".join(t[2] for t in tokens(s)) for s in (f.original, f.other))
+    return f.kind == "foreign" and f" {words} " not in f" {other} "
+
+
 class Detector:
     def __init__(self, index: Index):
         self.index = index
         self.ca_keys: dict[int, set[str]] = {}
-        self.principal: set[str] = set()  # Catalan keys that are a principal term in some field
         for key, entries in index.keys.items():
             for e in entries:
                 if e.lang == "ca":
                     self.ca_keys.setdefault(e.concept, set()).add(key)
-                    if e.status == STATUS_PRINCIPAL:
-                        self.principal.add(key)
 
     def check_ca(self, recid: str, sentence_id: str, text: str, other: str, fields: list[str],
                  adapted: bool = False) -> list[Finding]:
@@ -104,19 +107,10 @@ class Detector:
         for m in self.index.check(sentence_id, text, fields, ["nonpreferred", "foreign"]):
             f = Finding(recid, sentence_id, m.kind, "high", "ca", at[m.start], at[m.end], text, other,
                         tuple(m.replacements), m.field, m.status, m.concept_id, m.source_url)
-            if adapted or self._doubtful(f, fields):
+            if adapted or _doubtful(f):
                 f = replace(f, confidence="low")
             out.append(f)
         return out
-
-    def _doubtful(self, f: Finding, fields: list[str]) -> bool:
-        """Likely false alarms on the Catalan side."""
-        words = [t[2] for t in tokens(f.original)]
-        if f.kind == "foreign":
-            # a word left in English shows up in the English sentence too; "sense" or "molts" do not
-            return f" {' '.join(words)} " not in f" {' '.join(t[2] for t in tokens(f.other))} "
-        # homographs: a single word that is also a principal term (nous), or only multidisciplinary
-        return len(words) == 1 and (f.field not in fields or words[0] in self.principal)
 
     def check_pair(self, recid: str, sentence_id: str, en: str, ca: str, fields: list[str],
                    adapted: bool = False) -> list[Finding]:

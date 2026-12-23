@@ -1,5 +1,6 @@
 # TERMCAT terminology check API (`termcat serve`).
 # Mount a data directory holding out/concepts.parquet (built by `termcat update`) at /data,
+# (and dict/, the Catalan dictionary; if missing it is downloaded at start-up),
 # or set HF_REPO_ID to download concepts.parquet from the Hugging Face dataset at start-up.
 FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim
 
