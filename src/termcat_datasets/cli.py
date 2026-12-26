@@ -2,7 +2,7 @@
 
 import json
 import os
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -10,7 +10,7 @@ import typer
 
 from . import catalog as cat
 from .build import build as build_datasets
-from .download import load_manifest, sync as sync_files
+from .download import load_manifest, save_manifest, sync as sync_files
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help=__doc__)
 
@@ -21,7 +21,7 @@ RepoId = Annotated[Optional[str], typer.Option("--repo-id", envvar="HF_REPO_ID",
 
 
 def _paths(d: Path) -> dict:
-    return {"catalog": d / "catalog.json", "manifest": d / "manifest.json", "raw": d / "raw",
+    return {"catalog": d / "catalog.json", "manifest": d / "manifest.json", "state": d / "state.json", "raw": d / "raw",
             "out": d / "out", "reports": d / "reports", "changes": d / "CHANGES.md"}
 
 
@@ -34,6 +34,27 @@ def _refresh_catalog(d: Path) -> list[cat.Repertoire]:
 
 def _snapshot(d: Path) -> str:
     return json.loads(_paths(d)["catalog"].read_text())["snapshot"]
+
+
+def _load_state(p: dict) -> dict:
+    """What data/out was built from, and which build each Hub repo has:
+    {"inputs", "complete", "built_at", "pushed": {repo_id: built_at}}."""
+    return load_manifest(p["state"])
+
+
+def _inputs(p: dict) -> dict:
+    """Everything a build depends on, per repertoire: catalog metadata and raw file hashes."""
+    man = load_manifest(p["manifest"])
+    return {r.slug: {"meta": [r.name, r.field, r.files],
+                     "sha256": {fmt: f["sha256"] for fmt, f in man.get(r.slug, {}).get("files", {}).items()}}
+            for r in cat.load_catalog(p["catalog"])}
+
+
+def _diff_inputs(old: dict, new: dict) -> dict:
+    both = sorted(old.keys() & new.keys())
+    return {"new": sorted(new.keys() - old.keys()), "removed": sorted(old.keys() - new.keys()),
+            "updated": [s for s in both if old[s]["sha256"] != new[s]["sha256"]],
+            "metadata": [s for s in both if old[s]["meta"] != new[s]["meta"]]}
 
 
 @app.command()
@@ -80,10 +101,18 @@ def build(data_dir: DataDir = Path("data"), only: Only = None, field: Field = No
     if not p["catalog"].exists():
         raise typer.BadParameter("no catalog yet: run `termcat sync` first")
     out = out_dir or (data_dir / "out-subset" if (only or field) else p["out"])
+    main_out = out.resolve() == p["out"].resolve()
+    if main_out:  # stays incomplete if the build fails, so `update` rebuilds
+        state = {**_load_state(p), "complete": False}
+        save_manifest(state, p["state"])
     stats = build_datasets(cat.load_catalog(p["catalog"]), p["raw"], out, p["reports"], _snapshot(data_dir),
                            fields=field, only=only, log=typer.echo)
     typer.echo(f"{stats['repertoires']} repertoires, {stats['concepts']} concepts, {stats['pairs']} pairs, "
                f"{stats['with_definitions']} with definitions, {stats['crosscheck_diffs']} HTML/XML diffs -> {out}")
+    if main_out:
+        state.update(inputs=_inputs(p), complete=not (only or field),
+                     built_at=datetime.now(timezone.utc).isoformat())
+        save_manifest(state, p["state"])
     return stats
 
 
@@ -94,7 +123,12 @@ def push(data_dir: DataDir = Path("data"), repo_id: RepoId = None,
     if not repo_id:
         raise typer.BadParameter("set --repo-id or HF_REPO_ID")
     from .hf import push as hf_push
-    typer.echo(hf_push(_paths(data_dir)["out"], repo_id, private=private, token=os.environ.get("HF_TOKEN")))
+    p = _paths(data_dir)
+    typer.echo(hf_push(p["out"], repo_id, private=private, token=os.environ.get("HF_TOKEN")))
+    state = _load_state(p)
+    if "built_at" in state:
+        state.setdefault("pushed", {})[repo_id] = state["built_at"]
+        save_manifest(state, p["state"])
 
 
 def _log_changes(p: dict, report: dict, old: dict, new: dict) -> None:
@@ -115,31 +149,28 @@ def _log_changes(p: dict, report: dict, old: dict, new: dict) -> None:
 @app.command()
 def update(data_dir: DataDir = Path("data"),
            force: Annotated[bool, typer.Option(help="Rebuild (and push) even if nothing changed.")] = False,
-           push_: Annotated[bool, typer.Option("--push", help="Push to Hugging Face if something changed.")] = False,
+           push_: Annotated[bool, typer.Option("--push", help="Push to Hugging Face if the repo lacks the current build.")] = False,
            repo_id: RepoId = None, delay: float = 0.5):
-    """catalog -> sync -> build (-> push). Does nothing after sync when no file changed."""
+    """catalog -> sync -> build (-> push). Builds or pushes only what the last build or push does not cover."""
     p = _paths(data_dir)
     if push_ and not repo_id:
         raise typer.BadParameter("--push needs --repo-id or HF_REPO_ID")
-    def meta():  # catalog metadata that ends up in the datasets (field, name, licences)
-        if not p["catalog"].exists():
-            return None
-        return {r.slug: (r.name, r.field, r.files) for r in cat.load_catalog(p["catalog"])}
-
-    before = meta()
     report = sync(data_dir=data_dir, only=None, force=False, dry_run=False, delay=delay)
-    if before is not None and (after := meta()) != before:
-        report["metadata"] = sorted(s for s in after.keys() & before.keys() if after[s] != before[s])
-        typer.echo(f"catalog metadata changed: {', '.join(report['metadata']) or 'repertoire set'}")
+    state = _load_state(p)
+    if "inputs" in state:  # report changes since the last build, not just since the last sync
+        report.update(_diff_inputs(state["inputs"], _inputs(p)))
     changed = any(report.get(k) for k in ("new", "updated", "removed", "metadata"))
-    if not changed and not force and (p["out"] / "concepts.parquet").exists():
-        typer.echo("no changes")
-    else:
+    stale = changed or not state.get("complete") or not (p["out"] / "concepts.parquet").exists()
+    if stale or force:
         stats_p = p["out"] / "stats.json"
         old = json.loads(stats_p.read_text()) if stats_p.exists() else {}
         new = build(data_dir=data_dir, only=None, field=None, out_dir=None)
         _log_changes(p, report, old, new)
-        if push_:
+    else:
+        typer.echo("no changes")
+    if push_:
+        state = _load_state(p)
+        if state.get("pushed", {}).get(repo_id) != state["built_at"]:
             push(data_dir=data_dir, repo_id=repo_id, private=False)
     if report["failed"]:
         typer.echo(f"failed downloads: {', '.join(report['failed'])}", err=True)

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Periodic/on-demand update: catalog -> sync -> build, and push to Hugging Face only when files changed.
-#   scripts/update.sh            # update local datasets (push if HF_REPO_ID is set)
-#   scripts/update.sh --force    # rebuild (and push) even if nothing changed
-# Env: TERMCAT_DATA_DIR (default <repo>/data), HF_REPO_ID, HF_TOKEN.
+# Periodic/on-demand update: catalog -> sync -> build.
+#   scripts/update.sh            # update local datasets
+#   scripts/update.sh --force    # rebuild even if nothing changed
+# Env: TERMCAT_DATA_DIR (default <repo>/data). Optional: HF_REPO_ID (and HF_TOKEN) to also push to Hugging Face.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"

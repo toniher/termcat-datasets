@@ -1,8 +1,8 @@
 # termcat-datasets
 
 Download, keep up to date and normalise the open terminology of
-[TERMCAT — Terminologia oberta](https://www.termcat.cat/ca/terminologia-oberta) into datasets ready for
-Hugging Face (Parquet, TSV, TBX), keeping each repertoire's subject field (e.g. *Activitat parlamentària → Dret*).
+[TERMCAT — Terminologia oberta](https://www.termcat.cat/ca/terminologia-oberta) into reusable
+datasets (Parquet, TSV, TBX), keeping each repertoire's subject field (e.g. *Activitat parlamentària → Dret*).
 
 ## How it works
 
@@ -16,13 +16,14 @@ Hugging Face (Parquet, TSV, TBX), keeping each repertoire's subject field (e.g. 
    - `pairs.parquet`, `pairs.tsv`: Catalan term ↔ target-language term, with field.
    - `termcat.tbx`: TBX-Basic (ISO 30042) with `subjectField`.
    - `stats.json`; plus `data/reports/crosscheck.tsv` (local HTML↔XML consistency check).
-4. **Push**: uploads `data/out/` with a dataset card to a Hugging Face dataset repo.
+
+The results are local files in `data/out/`. They can optionally be [published to Hugging Face](#optional-publishing-to-hugging-face).
 
 ### Licences
 
-HTML exports are CC BY 3.0; most XML exports are CC BY-ND 3.0 (22 are CC BY). Published data come from the HTML,
+HTML exports are CC BY 3.0; most XML exports are CC BY-ND 3.0 (22 are CC BY). The datasets are built from the HTML,
 enriched with definitions/notes/full sub-areas **only** from XMLs licensed CC BY. CC BY-ND XMLs are used only for
-the local cross-check and never published. Keep `data/` out of git (it is in `.gitignore`).
+the local cross-check and never end up in `data/out/`. Keep `data/` out of git (it is in `.gitignore`).
 
 ## Setup
 
@@ -30,9 +31,6 @@ Requires [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv sync
-# only for publishing to Hugging Face:
-export HF_REPO_ID=<user-or-org>/termcat-terminologia-oberta
-export HF_TOKEN=hf_...            # or run: uv run hf auth login
 ```
 
 All commands accept `--data-dir PATH` (or `TERMCAT_DATA_DIR`, default `./data`). `uv run termcat --help` and
@@ -44,10 +42,9 @@ All commands accept `--data-dir PATH` (or `TERMCAT_DATA_DIR`, default `./data`).
 uv run termcat update          # catalog -> sync -> build (first run downloads everything, ~380 files)
 cat data/CHANGES.md             # what changed (new/updated/removed repertoires, concept deltas)
 cat data/out/stats.json         # counts per repertoire, field and language
-uv run termcat push             # publish data/out to $HF_REPO_ID (add --private for a test repo)
 ```
 
-Or step by step: `uv run termcat catalog`, `uv run termcat sync`, `uv run termcat build`, `uv run termcat push`.
+Or step by step: `uv run termcat catalog`, `uv run termcat sync`, `uv run termcat build`.
 
 ## On-demand updates
 
@@ -56,13 +53,15 @@ uv run termcat catalog --diff                    # what changed upstream (by dat
 uv run termcat sync --dry-run                    # which files would be downloaded (HEAD requests)
 uv run termcat update                            # fetch changes; rebuilds only if a file or catalog metadata
                                                  # (field, name, licence) changed ("no changes" otherwise)
-uv run termcat update --push                     # same, and publish if something changed
-uv run termcat update --force                    # rebuild (and with --push, publish) even if nothing changed
+uv run termcat update --force                    # rebuild even if nothing changed
 uv run termcat sync --only activitatparlamentaria  # refresh one repertoire (repeat --only for more)
 uv run termcat sync --force                      # re-download ignoring ETag/Last-Modified
 uv run termcat build --field Dret                # subset build -> data/out-subset/ (or --out-dir DIR)
 uv run termcat build --only activitatparlamentaria --out-dir /tmp/ap
 ```
+
+`update` compares against the last build (recorded in `data/state.json`), so changes fetched by a separate
+`catalog` or `sync`, and failed builds, are picked up by the next run.
 
 `update` exits with code 2 if some download failed (the previous copy of those files is still used).
 
@@ -73,20 +72,17 @@ from the XML only when the XML is CC BY) and any HTML cells the parser could not
 
 ## Periodic updates
 
-### Local (cron or systemd)
-
-`scripts/update.sh` runs `termcat update` with a lock (`flock`, so runs never overlap), logs to
-`data/logs/update-*.log`, and adds `--push` when `HF_REPO_ID` is set (publishes only when something changed).
+`scripts/update.sh` runs `termcat update` with a lock (`flock`, so runs never overlap) and logs to
+`data/logs/update-*.log`.
 Extra arguments are passed through (e.g. `scripts/update.sh --force`).
 
 Cron (weekly, Monday 04:00) — `crontab -e`:
 
 ```cron
-0 4 * * 1  cd /path/to/termcat-datasets && HF_REPO_ID=<user>/termcat-terminologia-oberta HF_TOKEN=hf_... scripts/update.sh >/dev/null 2>&1
+0 4 * * 1  cd /path/to/termcat-datasets && scripts/update.sh >/dev/null 2>&1
 ```
 
-(cron has a minimal `PATH`; if `uv` is not found, add `PATH=$HOME/.local/bin:/usr/bin:/bin` at the top of the crontab.
-Prefer storing the token with `uv run hf auth login` over putting it in the crontab.)
+(cron has a minimal `PATH`; if `uv` is not found, add `PATH=$HOME/.local/bin:/usr/bin:/bin` at the top of the crontab.)
 
 systemd user timer — `~/.config/systemd/user/termcat-update.service`:
 
@@ -98,7 +94,6 @@ Description=Update TERMCAT datasets
 Type=oneshot
 WorkingDirectory=/path/to/termcat-datasets
 Environment=PATH=%h/.local/bin:/usr/bin:/bin
-Environment=HF_REPO_ID=<user>/termcat-terminologia-oberta
 ExecStart=/path/to/termcat-datasets/scripts/update.sh
 ```
 
@@ -122,17 +117,6 @@ systemctl --user start termcat-update.service   # run now, on demand
 journalctl --user -u termcat-update.service     # logs
 ```
 
-### GitHub Actions
-
-`.github/workflows/update.yml` runs weekly and on demand (*Actions → Update TERMCAT datasets → Run workflow*,
-with an optional *force* checkbox). It caches `data/` between runs so only changed files are downloaded, and pushes
-to Hugging Face only when something changed. Configure in the GitHub repo settings:
-
-- variable `HF_REPO_ID` (Settings → Secrets and variables → Actions → Variables)
-- secret `HF_TOKEN` (a Hugging Face token with write access)
-
-Without them the workflow still updates and builds, and uploads `CHANGES.md` and `stats.json` as an artifact.
-
 ## Using the data
 
 ```python
@@ -143,6 +127,20 @@ dret_es = pairs[(pairs.field == "Dret") & (pairs.tgt_lang == "es")]
 
 Pseudo-languages in `concepts.terms`: `SC` (Catalan sign language video link), `cod` (codes such as E-numbers);
 they are excluded from `pairs` and TBX.
+
+## Optional: publishing to Hugging Face
+
+`data/out/` can be uploaded, with a generated dataset card, to a Hugging Face dataset repo. Nothing is uploaded
+unless you ask for it as follows:
+
+```sh
+uv run hf auth login                              # or set HF_TOKEN
+export HF_REPO_ID=<user-or-org>/<dataset>         # or pass --repo-id
+uv run termcat push                               # upload the current build (--private creates a private repo)
+uv run termcat update --push                      # update, then upload if the repo lacks the current build
+```
+
+For periodic runs, `scripts/update.sh` adds `--push` whenever `HF_REPO_ID` is set in its environment.
 
 ## Development
 
