@@ -1,0 +1,4 @@
+# Loanwords the Catalan dictionary accepts but that are still flagged as foreign (software -> programari).
+hardware
+online
+software

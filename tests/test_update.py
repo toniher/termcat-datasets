@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from termcat_datasets import cli, hf
+from termcat_datasets import cli, dictionary, hf
 from termcat_datasets.catalog import Repertoire, save_catalog
 from termcat_datasets.download import save_manifest
 
@@ -47,6 +47,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "sync_files", sync_files)
     monkeypatch.setattr(cli, "build_datasets", build)
     monkeypatch.setattr(hf, "push", push)
+    monkeypatch.setattr(dictionary, "ensure_dictionary", lambda path: None)  # no network
     e.update()
     assert e.builds == 1
     return e

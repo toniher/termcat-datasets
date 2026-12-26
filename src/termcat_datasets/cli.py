@@ -1,4 +1,4 @@
-"""`termcat` command line: catalog | sync | build | push | update."""
+"""`termcat` command line: catalog | sync | build | push | update | serve | discrepancies."""
 
 import json
 import os
@@ -21,8 +21,26 @@ RepoId = Annotated[Optional[str], typer.Option("--repo-id", envvar="HF_REPO_ID",
 
 
 def _paths(d: Path) -> dict:
-    return {"catalog": d / "catalog.json", "manifest": d / "manifest.json", "state": d / "state.json", "raw": d / "raw",
+    return {"dict": d / "dict", "catalog": d / "catalog.json", "manifest": d / "manifest.json",
+            "state": d / "state.json", "raw": d / "raw",
             "out": d / "out", "reports": d / "reports", "changes": d / "CHANGES.md"}
+
+
+def _load_index(d: Path, path: Path):
+    """The matcher index with the Catalan dictionary from data/dict, or downloaded to the user cache."""
+    import httpx
+
+    from .dictionary import cache_dir, ensure_dictionary, has_dictionary, load_dictionary
+    from .matcher import load_index
+    where = _paths(d)["dict"]
+    if not has_dictionary(where):
+        where = cache_dir()
+        try:
+            ensure_dictionary(where)
+        except (httpx.HTTPError, OSError, ValueError) as e:
+            typer.echo(f"Catalan dictionary not in {_paths(d)['dict']} and its download failed: {e}", err=True)
+            raise typer.Exit(1)
+    return load_index(path, load_dictionary(where))
 
 
 def _refresh_catalog(d: Path) -> list[cat.Repertoire]:
@@ -172,9 +190,61 @@ def update(data_dir: DataDir = Path("data"),
         state = _load_state(p)
         if state.get("pushed", {}).get(repo_id) != state["built_at"]:
             push(data_dir=data_dir, repo_id=repo_id, private=False)
+    import httpx
+
+    from .dictionary import ensure_dictionary
+    try:
+        ensure_dictionary(p["dict"])
+    except (httpx.HTTPError, OSError, ValueError) as e:
+        typer.echo(f"  ! Catalan dictionary: {e}", err=True)
+        report["failed"].append("dictionary")
     if report["failed"]:
         typer.echo(f"failed downloads: {', '.join(report['failed'])}", err=True)
         raise typer.Exit(2)
+
+
+@app.command()
+def serve(data_dir: DataDir = Path("data"), repo_id: RepoId = None,
+          host: Annotated[str, typer.Option(help="Interface to listen on.")] = "127.0.0.1",
+          port: Annotated[int, typer.Option(help="Port to listen on.")] = 8000):
+    """Serve the terminology check API (/health, /fields, /check) from data/out/concepts.parquet.
+
+    When that file is missing and --repo-id/HF_REPO_ID is set, concepts.parquet is downloaded from the Hub.
+    """
+    path = _paths(data_dir)["out"] / "concepts.parquet"
+    if not path.exists():
+        if not repo_id:
+            raise typer.BadParameter(f"{path} not found: run `termcat update` or set --repo-id/HF_REPO_ID")
+        from huggingface_hub import hf_hub_download
+        path = Path(hf_hub_download(repo_id, "concepts.parquet", repo_type="dataset",
+                                    token=os.environ.get("HF_TOKEN")))
+    import uvicorn
+
+    from .serve import create_app
+    typer.echo(f"loading {path} ...")
+    index = _load_index(data_dir, path)
+    typer.echo(f"{len(index.concepts)} concepts, {len(index.keys)} keys")
+    uvicorn.run(create_app(index), host=host, port=port)
+
+
+@app.command()
+def discrepancies(corpus: Annotated[Path, typer.Option(envvar="RECERCATALA_DIR", help="Recerca en català pipeline directory (holds data/release).")],
+                  data_dir: DataDir = Path("data"),
+                  only: Annotated[Optional[list[str]], typer.Option("--only", help="Zenodo record id (repeatable).")] = None,
+                  out_dir: Annotated[Optional[Path], typer.Option(help="Default: data/reports/recercatala.")] = None):
+    """Report terminology discrepancies of Catalan translations against TERMCAT (HTML and TSV)."""
+    from .discrepancy import PAIRS_FILE, find_discrepancies
+    from .report import write_reports
+    path = _paths(data_dir)["out"] / "concepts.parquet"
+    if not path.exists():
+        raise typer.BadParameter(f"{path} not found: run `termcat update` or set --data-dir")
+    if not (corpus / PAIRS_FILE).exists():
+        raise typer.BadParameter(f"{corpus / PAIRS_FILE} not found")
+    out = out_dir or _paths(data_dir)["reports"] / "recercatala"
+    findings = find_discrepancies(_load_index(data_dir, path), corpus, only=only)
+    write_reports(findings, out)
+    high = sum(f.confidence == "high" for f in findings)
+    typer.echo(f"{len(findings)} candidates ({high} high confidence) -> {out / 'discrepancies.html'}")
 
 
 def main():
