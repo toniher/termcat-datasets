@@ -148,4 +148,54 @@ they are excluded from `pairs` and TBX.
 
 ```sh
 uv run pytest
+RECERCATALA_DIR=... TERMCAT_DATA_DIR=... uv run pytest -m corpus   # full-corpus checks
 ```
+
+## Terminology discrepancies in Catalan translations
+Checks the [Recerca en català](https://zenodo.org/communities/recercatala) corpus (built by its own pipeline) against
+TERMCAT, and writes `discrepancies.html` (highlighted) and `discrepancies.tsv` to `data/reports/recercatala/`:
+
+```sh
+uv run termcat discrepancies --corpus /path/to/zenodo-dataset-recercatala   # or set RECERCATALA_DIR; --only RECID
+```
+It reports non-preferred and foreign terms in the Catalan text, and English TERMCAT terms whose Catalan equivalent is
+missing from the aligned translation. These are **candidates for review**, not errors. Subject fields per record are in
+`src/termcat_datasets/recercatala_fields.tsv`. The reports quote texts under mixed licences: do not publish them.
+
+## Terminology check API
+`termcat serve` loads `data/out/concepts.parquet` (Catalan, English and Spanish terms) and serves an HTTP API that
+finds TERMCAT terms in Catalan text. It is used by Publia's editor review. Loading takes ~25 s and ~1 GB RAM.
+
+```sh
+uv run termcat serve --port 8000                 # needs data/out/concepts.parquet (run `termcat update` first)
+HF_REPO_ID=<user>/termcat-terminologia-oberta uv run termcat serve   # or download it from the Hub
+curl localhost:8000/fields                       # [{"field": "Dret", "concepts": 12021}, ...]
+curl -X POST localhost:8000/check -H 'content-type: application/json' -d '{
+  "language": "ca", "fields": ["Dret"], "blocks": [{"id": "b1", "text": "La enmienda oral."}]}'
+```
+Each match has `block_id`, `start`/`end` (UTF-16 offsets within the block), `original`, `kind`, `replacements`,
+`concept_id`, `field`, `repertoire`, `status` (TERMCAT label, e.g. `sin. compl.`), `term_lang`, `definition`,
+`source_url` and `license`. Kinds (`kinds` in the request, all by default):
+- `nonpreferred`: a Catalan synonym or variant TERMCAT does not prefer (`sin. compl.`, `alt. sin.`, `var. ling.`,
+  `den. desest.`, `den. com.`); replacements are the principal Catalan terms;
+- `foreign`: an English or Spanish term in Catalan text (skipped when it is also a Catalan form, or is a single token
+  shorter than 5 characters); replacements are the principal Catalan terms;
+- `info`: a principal Catalan term of a selected field, with several words or a definition; no replacements.
+
+Terms of the selected `fields` are matched; for `nonpreferred` and `foreign` also the *Repertoris multidisciplinaris*.
+To limit false alarms:
+- a foreign term is ignored when all its words are Catalan ("sense", "molts"), according to Softcatalà's
+  [Hunspell dictionary](https://github.com/Softcatala/catalan-dict-tools) (LGPL 2.1 / GPL 2). Loanwords to flag anyway
+  (*software*) are listed in `src/termcat_datasets/loanwords.txt`;
+- a single-word synonym is ignored when it is also a preferred term in any field ("nous"), or when it only comes from the
+  multidisciplinary set, unless TERMCAT rejects it (`den. desest.`).
+
+`termcat update` downloads the dictionary (~780 KB, pinned version) to `data/dict/`. If it is not there, `serve` and
+`discrepancies` download it to `~/.cache/termcat-datasets/`, and stop with an error if they cannot.
+
+Matching is case-insensitive longest match over the TERMCAT forms (gender forms expanded) plus rule-based plurals.
+Other languages than Catalan get no matches.
+
+Docker: `docker compose up -d --build` serves `./data` on port 8000. Set `TERMCAT_DATA_DIR`, `TERMCAT_PORT`, `HF_REPO_ID` or
+`HF_TOKEN` in the shell or in `.env` to change the data directory or port, or to download the data from the Hub.
+Without compose: `docker build -t termcat-serve .` then `docker run -p 8000:8000 -v $PWD/data:/data:ro termcat-serve`.
