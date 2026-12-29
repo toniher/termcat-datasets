@@ -13,7 +13,7 @@ import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .matcher import FOREIGN_MIN_CHARS, JOINABLE, MULTI, Index, tokens
+from .matcher import FOREIGN_MIN_CHARS, JOINABLE, MISSING, MULTI, Index, Match, tokens
 
 FIELDS_FILE = Path(__file__).with_name("recercatala_fields.tsv")
 PAIRS_FILE = "data/release/recercatala_en_ca.json"
@@ -94,11 +94,10 @@ def _doubtful(f: Finding) -> bool:
 class Detector:
     def __init__(self, index: Index):
         self.index = index
-        self.ca_keys: dict[int, set[str]] = {}
+        self.ca_keys: dict[int, tuple[str, ...]] = {}  # tuples: a set per concept takes ~100 MB
         for key, entries in index.keys.items():
-            for e in entries:
-                if e.lang == "ca":
-                    self.ca_keys.setdefault(e.concept, set()).add(key)
+            for concept in {e.concept for e in entries if e.lang == "ca"}:
+                self.ca_keys[concept] = (*self.ca_keys.get(concept, ()), key)
 
     def check_ca(self, recid: str, sentence_id: str, text: str, other: str, fields: list[str],
                  adapted: bool = False) -> list[Finding]:
@@ -114,11 +113,40 @@ class Detector:
 
     def check_pair(self, recid: str, sentence_id: str, en: str, ca: str, fields: list[str],
                    adapted: bool = False) -> list[Finding]:
+        out = []
+        for start, end, top, confidence, suggestions in self._unrendered(en, ca, fields):
+            c = self.index.concepts[top.concept]
+            out.append(Finding(recid, sentence_id, KIND, "low" if adapted else confidence, "en", start, end,
+                               en, ca, suggestions, c.field, top.jerarquia, c.concept_id, c.source_url))
+        return out
+
+    def missing(self, block_id: str, en: str, ca: str, fields: list[str]) -> list[Match]:
+        """High-confidence ``untranslated_as_termcat`` terms, once each, as API matches.
+
+        Which Catalan words are wrong is unknown, so the matches are empty spans at the end of ``ca``.
+        Terms left in English are skipped: ``Index.check`` reports those where they are.
+        """
+        at = len(ca.encode("utf-16-le")) // 2
+        ca_text = f" {' '.join(t[2] for t in tokens(ca))} "
+        out: dict[str, Match] = {}
+        for start, end, top, confidence, suggestions in self._unrendered(en, ca, fields):
+            c, original = self.index.concepts[top.concept], en[start:end]
+            left = f" {' '.join(t[2] for t in tokens(original))} " in ca_text
+            if confidence != "high" or left or c.concept_id in out:
+                continue
+            out[c.concept_id] = Match(
+                block_id=block_id, start=at, end=at, original=original, kind=MISSING, replacements=list(suggestions),
+                concept_id=c.concept_id, field=c.field, repertoire=c.repertoire, status=top.jerarquia,
+                term_lang=top.lang, definition=c.definition, source_url=c.source_url, license=c.license)
+        return list(out.values())
+
+    def _unrendered(self, en: str, ca: str, fields: list[str]):
+        """``(start, end, entry, confidence, suggestions)`` of the English terms without a TERMCAT rendering."""
         ix = self.index
         toks = tokens(en)
         joinable = [bool(JOINABLE.fullmatch(en[a[1]:b[0]])) for a, b in zip(toks, toks[1:])]
         ca_words = [_plain(w) for t in tokens(ca) for w in {t[2], *t[2].split("-")}]  # nord-africà
-        out, i = [], 0
+        i = 0
         while i < len(toks):
             for n in range(min(ix.max_tokens, len(toks) - i), 0, -1):
                 if n > 1 and not all(joinable[i:i + n - 1]):
@@ -129,15 +157,11 @@ class Detector:
                     continue
                 start, end = toks[i][0], toks[i + n - 1][1]
                 if f := self._missing(entries, en[start:end], n, ca_words, fields):
-                    top, confidence, suggestions = f
-                    c = ix.concepts[top.concept]
-                    out.append(Finding(recid, sentence_id, KIND, "low" if adapted else confidence, "en", start, end,
-                                       en, ca, suggestions, c.field, top.jerarquia, c.concept_id, c.source_url))
+                    yield start, end, *f
                 i += n
                 break
             else:
                 i += 1
-        return out
 
     def _missing(self, entries, original: str, ntokens: int, ca_words: list[str], fields: list[str]):
         """``(entry, confidence, suggestions)`` when the English term has no TERMCAT rendering in ``ca_words``."""
@@ -151,8 +175,11 @@ class Detector:
         scoped = scoped or [e for e in entries if ix.concepts[e.concept].field == MULTI]
         if not scoped:
             return None
-        # a translation is accepted if it is a Catalan form of any concept with this English term
-        if any(_rendered(k, ca_words) for e in entries for k in self.ca_keys.get(e.concept, ())):
+        # a translation is accepted if it is a Catalan form of any concept with this English term, except the first
+        # word alone of the scoped term: "aprenentatge" (another field) for "aprenentatge automàtic"
+        own = {k for e in scoped for k in self.ca_keys.get(e.concept, ())}
+        heads = {k.split()[0] for k in own if " " in k} - own
+        if any(_rendered(k, ca_words) for e in entries for k in self.ca_keys.get(e.concept, ()) if k not in heads):
             return None
         suggestions = ix._replacements(scoped, original)
         if not suggestions:

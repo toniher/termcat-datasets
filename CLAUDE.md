@@ -53,7 +53,7 @@ Gotchas:
 ## Translation discrepancies (`discrepancy` → `report`)
 `termcat discrepancies` checks the external Recerca en català corpus (`RECERCATALA_DIR`, read-only). It reuses
 `Index.check` on the Catalan text and adds an EN↔CA check (`untranslated_as_termcat`). Confidence heuristics live in
-`discrepancy.py`, not in the matcher, so the API is unaffected. `tests/fixtures/*.jsonl` are the one exception to "never
+`discrepancy.py`, not in the matcher; the API's `missing` kind (`Detector.missing`) uses them too. `tests/fixtures/*.jsonl` are the one exception to "never
 commit data": attributed CC BY excerpts only. Full-corpus test: `uv run pytest -m corpus` with `RECERCATALA_DIR` and
 `TERMCAT_DATA_DIR` set.
 

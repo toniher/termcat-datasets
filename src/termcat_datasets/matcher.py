@@ -28,6 +28,7 @@ from .inflect import TOKEN, feminine, pluralize, pluralize_form
 LANGS = ("ca", "en", "es")
 FOREIGN_LANGS = ("en", "es")
 KINDS = ("nonpreferred", "foreign", "info")
+MISSING = "missing"  # needs the English original, so it comes from ``discrepancy.Detector.missing``
 MULTI = "Repertoris multidisciplinaris"
 MAX_REPLACEMENTS = 5
 MAX_TOKENS = 8

@@ -206,3 +206,24 @@ def test_api():
     assert r["matches"][0]["block_id"] == "b1" and r["matches"][0]["replacements"] == ["acollida"]
     assert client.post("/check", json={**body, "language": "en-US"}).json() == {"matches": []}
     assert client.post("/check", json={**body, "fields": ["Nope"]}).status_code == 400
+
+
+def test_api_missing_equivalents():
+    rows = [*ROWS, concept("tic:1", "Informàtica", [
+        t("ca", "aprenentatge", "principal", "terme pral."), t("en", "machine learning")])]
+    client = TestClient(create_app(build_index(rows)))
+
+    def check(text, source="Machine learning 😀 and machine learning.", **extra):
+        block = {"id": "b", "text": text, "source_text": source}
+        r = client.post("/check", json={"language": "ca", "fields": SALUT, "blocks": [block], **extra})
+        return [m for m in r.json()["matches"] if m["kind"] == "missing"]
+
+    text = "😀 L'aprenentatge de màquines."
+    [m] = check(text)  # once, though the source has it twice
+    assert (m["original"], m["replacements"], m["term_lang"]) == ("Machine learning", ["Aprenentatge automàtic"], "en")
+    assert m["start"] == m["end"] == len(text) + 1  # UTF-16 end of the block
+    assert check("L'aprenentatge automàtic.") == []
+    assert check("El machine learning.") == []  # left in English: reported as ``foreign``
+    assert check(text, source=None) == []
+    assert check(text, kinds=["foreign"]) == []
+    assert len(check(text, kinds=["missing"])) == 1

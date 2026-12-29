@@ -180,7 +180,11 @@ Each match has `block_id`, `start`/`end` (UTF-16 offsets within the block), `ori
   shorter than 5 characters); replacements are the principal Catalan terms;
 - `info`: a principal Catalan term of a selected field, with several words or a definition; no replacements.
 
-Terms of the selected `fields` are matched; for `nonpreferred` and `foreign` also the *Repertoris multidisciplinaris*.
+- `missing`: an English term of the block's optional `source_text` (the English original) none of whose Catalan terms is
+  in `text`. A hint, since a synonym or a pronoun is also reported. Which words are wrong is unknown, so `start` and `end`
+  are both the end of `text`; `original` is the English term. Only high-confidence ones (see `discrepancy.py`).
+
+Terms of the selected `fields` are matched; for `nonpreferred`, `foreign` and `missing` also the *Repertoris multidisciplinaris*.
 To limit false alarms:
 - a foreign term is ignored when all its words are Catalan ("sense", "molts"), according to Softcatalà's
   [Hunspell dictionary](https://github.com/Softcatala/catalan-dict-tools) (LGPL 2.1 / GPL 2). Loanwords to flag anyway
